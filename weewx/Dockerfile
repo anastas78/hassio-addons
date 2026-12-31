@@ -4,12 +4,14 @@ FROM ${BUILD_FROM}
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Europe/Sofia
 
+# Copy root filesystem
 COPY rootfs /
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg \
-        mysql-client wget jq sudo \
+        mysql-client wget \
+        jq sudo \
         python3-configobj python3-cheetah python3-pil \
         python3-usb python3-serial python3-mysqldb \
         python3-ephem python3-pip \
@@ -46,3 +48,29 @@ RUN wget -qO /tmp/weewx-mqtt.zip \
         --latitude=0 --longitude=0 --altitude=0,meter \
         --location=unknown --units=metric --no-prompt \
     && rm -f /tmp/weewx-mqtt.zip /tmp/weewx-interceptor.zip /tmp/belcher.tgz
+
+# Build arguments
+ARG BUILD_ARCH
+ARG BUILD_DATE
+ARG BUILD_REF
+ARG BUILD_VERSION
+
+# Labels
+LABEL \
+    io.hass.name="weewx" \
+    io.hass.description="Full implementation of the weewx aplication for monitoring user weather station" \
+    io.hass.arch="${BUILD_ARCH}" \
+    io.hass.type="addon" \
+    io.hass.version="${BUILD_VERSION}" \
+    maintainer="aharalampiev@gmail.com" \
+    org.opencontainers.image.title="Weewx" \
+    org.opencontainers.image.description="Weewx Hassio addon" \
+    org.opencontainers.image.vendor="Anastas Haralampiev" \
+    org.opencontainers.image.authors="Anastas Haralampiev <aharalampiev@gmail.com>" \
+    org.opencontainers.image.licenses="MIT" \
+    org.opencontainers.image.url="https://addons.community" \
+    org.opencontainers.image.source="https://github.com/anastas78/hassio-addons/" \
+    org.opencontainers.image.documentation="https://github.com/anastas78/hassio-addons/README.md" \
+    org.opencontainers.image.created="${BUILD_DATE}" \
+    org.opencontainers.image.revision="${BUILD_REF}" \
+    org.opencontainers.image.version="${BUILD_VERSION}"
