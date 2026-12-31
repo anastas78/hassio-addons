@@ -1,8 +1,8 @@
 #!/usr/bin/with-contenv bashio
+set -euo pipefail
 
-CONFIG_PATH=/data/options.json
-PERM_WEEWX_DIR=/config/weewx
-CONFIGFILE=$PERM_WEEWX_DIR/weewx.conf
+PERM_WEEWX_DIR="/config/weewx"
+CONFIGFILE="${PERM_WEEWX_DIR}/weewx.conf"
 
 DRIVER=$(bashio::config 'driver')
 LATITUDE=$(bashio::config 'latitude')
@@ -11,141 +11,156 @@ ALTITUDE=$(bashio::config 'altitude')
 ALTITUDEUNIT=$(bashio::config 'altitudeUnit')
 LOCATION=$(bashio::config 'location')
 UNITS=$(bashio::config 'units')
-MQTT_HOST=$(bashio::config 'mqttHost')
-MQTT_USER=$(bashio::config 'mqttUser')
-MQTT_PASSWORD=$(bashio::config 'mqttPassword')
-MQTT_TOPIC=$(bashio::config "mqttTopic")
-database=$(bashio::config "database")
+MQTT_TOPIC=$(bashio::config 'mqttTopic')
+DATABASE=$(bashio::config 'database')
+SKIN=$(bashio::config 'skin')
 
+mkdir -p "$PERM_WEEWX_DIR" "$PERM_WEEWX_DIR/html"
 
-if [ ! -d $PERM_WEEWX_DIR ]; then  mkdir $PERM_WEEWX_DIR; fi
-
-if [ ! -f $CONFIGFILE ]
-then
-	echo "Copying defaiult config file to data directory." 
-	cp /etc/weewx/weewx.conf $CONFIGFILE
+if [ ! -f "$CONFIGFILE" ]; then
+    bashio::log.info "Copying default config file to data directory."
+    cp /etc/weewx/weewx.conf "$CONFIGFILE"
 fi
 
-if [ ! -d $PERM_WEEWX_DIR/skins ]
-then
-	echo "Copying defaiult skin directory." 
-	cp -r /etc/weewx/skins $PERM_WEEWX_DIR/
+if [ ! -d "$PERM_WEEWX_DIR/skins" ]; then
+    bashio::log.info "Copying default skin directory."
+    cp -r /etc/weewx/skins "$PERM_WEEWX_DIR/"
 fi
 
-if [ ! -d $PERM_WEEWX_DIR/html ]
-then
-	echo "Creating http_root directory." 
-	mkdir $PERM_WEEWX_DIR/html
+# Извличане на MySQL/MariaDB данни, ако е избрана mysql
+MYSQL_HOST=""
+MYSQL_PORT=""
+MYSQL_USER=""
+MYSQL_PASSWORD=""
+
+if [ "$DATABASE" = "mysql" ]; then
+    if ! bashio::services.available "mysql"; then
+        bashio::log.error "This add-on requires the MariaDB core add-on 2.0 or newer!"
+        bashio::exit.nok "Make sure the MariaDB add-on is installed and running"
+    fi
+    bashio::log.info "MySQL service found, fetching credentials..."
+    MYSQL_HOST=$(bashio::services "mysql" "host")
+    MYSQL_PORT=$(bashio::services "mysql" "port")
+    MYSQL_USER=$(bashio::services "mysql" "username")
+    MYSQL_PASSWORD=$(bashio::services "mysql" "password")
 fi
 
-sed -i '/\[\[wx_binding\]\]/{:a;n;/^\s*database *=/!ba;s#^\s*database =.*$#\tdatabase = archive_'$database'#}' $CONFIGFILE
-
-if [ $database = mysql ] 
-then
-
-	# Require MySQL service to be available
-	if ! bashio::services.available "mysql"; then
-		bashio::log.error \
-			"This add-on requires the MariaDB core add-on 2.0 or newer!"
-		bashio::exit.nok \
-			"Make sure the MariaDB add-on is installed and running"
-	fi
-	bashio::log.info "MySQL service found, fetching credentials ..."
-	mysqlhost=$(bashio::services "mysql" "host")
-	mysqlpassword=$(bashio::services "mysql" "password")
-	mysqlport=$(bashio::services "mysql" "port")
-	mysqlusername=$(bashio::services "mysql" "username")
-	
-	sed -i '/\[\[MySQL\]\]/{:a;n;/^\s*host *=/!ba;s#^\s*host = .*$#\thost = '$mysqlhost'#}' $CONFIGFILE
-	sed -i '/\[\[MySQL\]\]/{:a;n;/^\s*user *=/!ba;s#^\s*user = .*$#\tuser = '$mysqlusername'#}' $CONFIGFILE
-    sed -i '/\[\[MySQL\]\]/{:a;n;/^\s*password *=/!ba;s#^\s*password =.*$#\tpassword = '$mysqlpassword'#}' $CONFIGFILE
-	
-	bashio::log.info $mysqlhost":"$mysqlport":user="$mysqlusername":password="$mysqlpassword
-fi
+# Извличане на MQTT данни
+MQTT_HOST=""
+MQTT_PORT=""
+MQTT_USER=""
+MQTT_PASSWORD=""
 
 if ! bashio::services.available "mqtt"; then
     bashio::log.error "No internal MQTT service found. Please configure the addon!"
 else
-    bashio::log.info "MQTT service found, fetching credentials ..."
-    MQTT_HOST=$(bashio::services mqtt "host")
-    MQTT_USER=$(bashio::services mqtt "username")
-    MQTT_PASSWORD=$(bashio::services mqtt "password")
-	MQTT_PORT=$(bashio::services mqtt "port")
-		
-	bashio::log.info $MQTT_HOST":"$MQTT_PORT":"$MQTT_USER":"$MQTT_PASSWORD":"$MQTT_TOPIC
-
-	
-	if [ ! -z $MQTT_HOST ]
-	then
-		#First run
-		sed -i '/INSERT_SERVER_URL_HERE/ a \
-		\ \ \ \ \ \ \ \ topic = weather\
-		\ \ \ \ \ \ \ \ unit_system = '${UNITS^^}'\
-		' $CONFIGFILE
-		#Config change
-		sed -i "s/unit_system =.*/unit_system = "${UNITS^^}"/g" $CONFIGFILE 
-
-		sed -i 's/INSERT_SERVER_URL_HERE/mqtt:\/\/'$MQTT_USER':'$MQTT_PASSWORD'@'$MQTT_HOST':'$MQTT_PORT'/g' $CONFIGFILE
-		sed -i 's/server_url = .*/server_url = mqtt:\/\/'$MQTT_USER':'$MQTT_PASSWORD'@'$MQTT_HOST':'$MQTT_PORT'/g' $CONFIGFILE
-	fi
-	if grep -q "socketio_enabled = 1"  $CONFIGFILE; then
-		if grep -q "socketio_broker =" $CONFIGFILE; then
-			sed -i 's/socketio_broker = .*/socketio_broker = '$MQTT_HOST'/g' $CONFIGFILE
-		else
-			sed -i '/socketio_enabled = 1/ a \
-		socketio_broker = '$MQTT_HOST'
-		' $CONFIGFILE
-		fi
-		if grep -q "socketio_port =" $CONFIGFILE; then
-			sed -i 's/socketio_port = .*/socketio_port = '$MQTT_PORT'/g' $CONFIGFILE
-		else
-			sed -i '/socketio_enabled = 1/ a \
-		socketio_port = '$MQTT_PORT'
-			' $CONFIGFILE
-		fi
-		if grep -q "socketio_topic =" $CONFIGFILE; then
-			sed -i 's/socketio_topic = .*/socketio_topic = weather\/loop/g' $CONFIGFILE
-		else
-			sed -i '/socketio_enabled = 1/ a \
-		socketio_topic = weather_loop
-		' $CONFIGFILE
-		fi
-		if grep -q "socketio_username =" $CONFIGFILE; then
-			sed -i 's/socketio_username = .*/socketio_username = '$MQTT_USER'/g' $CONFIGFILE
-		else
-			sed -i '/socketio_enabled = 1/ a \
-		socketio_username = '$MQTT_USER'
-		' $CONFIGFILE
-		fi
-		if grep -q "socketio_password =" $CONFIGFILE; then
-			sed -i 's/socketio_password = .*/socketio_password = '$MQTT_PASSWORD'/g' $CONFIGFILE
-		else
-			sed -i '/socketio_enabled = 1/ a \
-		socketio_password = '$MQTT_PASSWORD'
-		' $CONFIGFILE
-		fi
-		
-	fi
-fi
-ESC_PERM_WEEWX_DIR=$(echo $PERM_WEEWX_DIR | sed -e 's/[/]/\\&/g')
-sed -i "s/SQLITE_ROOT =.*/SQLITE_ROOT = ${ESC_PERM_WEEWX_DIR}/g" "${CONFIGFILE}" 
-sed -i "s/SKIN_ROOT =.*/SKIN_ROOT = ${ESC_PERM_WEEWX_DIR}\/skins/g" "${CONFIGFILE}" 
-sed -i "s/HTML_ROOT =.*/HTML_ROOT = ${ESC_PERM_WEEWX_DIR}\/html/g" "${CONFIGFILE}" 
-
-if [ $(bashio::config "skin") = 'belchertown' ]; then
-	bashio::log.info "Skin:" $(bashio::config "skin")
+    bashio::log.info "MQTT service found, fetching credentials..."
+    MQTT_HOST=$(bashio::services "mqtt" "host")
+    MQTT_PORT=$(bashio::services "mqtt" "port")
+    MQTT_USER=$(bashio::services "mqtt" "username")
+    MQTT_PASSWORD=$(bashio::services "mqtt" "password")
 fi
 
-wee_config --reconfigure --driver=$DRIVER --latitude=$LATITUDE --longitude=$LONGITUDE --altitude=$ALTITUDE,$ALTITUDEUNIT --location=$LOCATION --units=$UNITS --no-prompt --config=$CONFIGFILE
+# Безопасно обновяване на weewx.conf през configobj
+python3 - <<'PY'
+import os
+from configobj import ConfigObj
+
+cfg_path = os.environ["CONFIGFILE"]
+perm_dir = os.environ["PERM_WEEWX_DIR"]
+db_type = os.environ["DATABASE"]
+units = os.environ["UNITS"]
+mqtt_topic = os.environ["MQTT_TOPIC"]
+
+mysql_host = os.environ.get("MYSQL_HOST", "")
+mysql_user = os.environ.get("MYSQL_USER", "")
+mysql_password = os.environ.get("MYSQL_PASSWORD", "")
+
+mqtt_host = os.environ.get("MQTT_HOST", "")
+mqtt_port = os.environ.get("MQTT_PORT", "")
+mqtt_user = os.environ.get("MQTT_USER", "")
+mqtt_password = os.environ.get("MQTT_PASSWORD", "")
+
+cfg = ConfigObj(cfg_path)
+
+# Пътища
+station = cfg.setdefault("Station", {})
+station["WEEWX_ROOT"] = perm_dir
+station["SKIN_ROOT"] = f"{perm_dir}/skins"
+station["HTML_ROOT"] = f"{perm_dir}/html"
+
+# База данни
+bindings = cfg.setdefault("StdReport", {}).setdefault("Defaults", {})
+# За wx_binding в DataBindings
+data_bindings = cfg.setdefault("DataBindings", {})
+wx_binding = data_bindings.setdefault("wx_binding", {})
+wx_binding["database"] = f"archive_{db_type}"
+
+if db_type == "mysql":
+    dbs = cfg.setdefault("Databases", {})
+    mysql_db = dbs.setdefault(f"archive_{db_type}", {})
+    mysql_db["database_name"] = f"weewx"
+    mysql_db["database_type"] = "MySQL"
+    mysql_cfg = cfg.setdefault("DatabaseTypes", {}).setdefault("MySQL", {})
+    if mysql_host:
+        mysql_cfg["host"] = mysql_host
+    if mysql_user:
+        mysql_cfg["user"] = mysql_user
+    if mysql_password:
+        mysql_cfg["password"] = mysql_password
+
+# MQTT (ако разширението използва секция [MQTT])
+if mqtt_host:
+    mqtt_cfg = cfg.setdefault("MQTT", {})
+    server_url = f"mqtt://{mqtt_user}:{mqtt_password}@{mqtt_host}:{mqtt_port}" if mqtt_user else f"mqtt://{mqtt_host}:{mqtt_port}"
+    mqtt_cfg["server_url"] = server_url
+    if mqtt_topic:
+        mqtt_cfg["topic"] = mqtt_topic
+    mqtt_cfg["unit_system"] = units.upper()
+
+    # Belchertown / SocketIO настройки, ако са активирани
+    belch = cfg.setdefault("StdReport", {}).setdefault("Belchertown", {}).setdefault("Extras", {})
+    if str(belch.get("socketio_enabled", "")) == "1":
+        belch["socketio_broker"] = mqtt_host
+        if mqtt_port:
+            belch["socketio_port"] = mqtt_port
+        belch["socketio_topic"] = "weather/loop"
+        if mqtt_user:
+            belch["socketio_username"] = mqtt_user
+        if mqtt_password:
+            belch["socketio_password"] = mqtt_password
+
+cfg.write()
+PY
+
+if [ "$SKIN" = "belchertown" ]; then
+    bashio::log.info "Skin: ${SKIN}"
+fi
+
+# Преконфигуриране на станцията с weectl (WeeWX 5)
+weectl station reconfigure \
+    --config="$CONFIGFILE" \
+    --driver="$DRIVER" \
+    --latitude="$LATITUDE" \
+    --longitude="$LONGITUDE" \
+    --altitude="${ALTITUDE},${ALTITUDEUNIT}" \
+    --location="$LOCATION" \
+    --units="$UNITS" \
+    --no-prompt
+
+# Права, ако weewx върви като потребител weewx
+if id weewx >/dev/null 2>&1; then
+    chown -R weewx:weewx "$PERM_WEEWX_DIR" || true
+fi
 
 bashio::log.info "Starting weewxd..."
 
-app=weewxd
-
-# Get the weewx location and interpreter.  Default to something sane, but
-# look for overrides from the system defaults.
-WEEWX_BINDIR=/usr/share/weewx/
-WEEWX_PYTHON=python3
+WEEWX_BINDIR="/usr/share/weewx"
+WEEWX_PYTHON="python3"
 [ -r /etc/default/weewx ] && . /etc/default/weewx
 
-exec $WEEWX_PYTHON $WEEWX_BINDIR/$app --config=$CONFIGFILE
+if [ -f "$WEEWX_BINDIR/weewxd.py" ]; then
+    exec "$WEEWX_PYTHON" "$WEEWX_BINDIR/weewxd.py" --config="$CONFIGFILE"
+else
+    exec "$WEEWX_BINDIR/weewxd" --config="$CONFIGFILE"
+fi
